@@ -1,0 +1,48 @@
+@import 'tailwindcss';
+
+@source '../js';
+
+@source not '../../src';
+@source not '../../storage';
+@source not '../../target';
+
+@theme {
+    --font-sans:
+        'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
+        'Segoe UI Symbol', 'Noto Color Emoji';
+    --font-serif: 'Instrument Serif', ui-serif, Georgia, serif;
+}
+
+@layer base {
+    html {
+        color-scheme: dark;
+    }
+
+    body {
+        @apply bg-zinc-950 text-zinc-100;
+    }
+}
+
+.manga-card:has(a.card-link) {
+    position: relative;
+}
+
+.manga-card a.card-link::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+}
+
+.manga-card:has(a.card-link) :is(a:not(.card-link), button, select, input) {
+    position: relative;
+    z-index: 1;
+}
+
+.manga-card a.card-link:focus-visible {
+    outline: none;
+}
+
+.manga-card:has(a.card-link:focus-visible) {
+    outline: 2px solid var(--color-indigo-400);
+    outline-offset: 2px;
+}
