@@ -1,10 +1,10 @@
 use laravel::db::Json;
-use laravel::model::{BelongsTo, Faker, HasMany, IntoCreate, create, factory, model};
+use laravel::model::{BelongsTo, Faker, HasMany, HasOne, IntoCreate, create, factory, model};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::models::{Chapter, LibraryEntry, Source};
+use crate::models::{Chapter, LibraryEntry, MangaUpdateState, Source};
 use crate::services::catalog::RemoteMangaStatus;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize, Enum)]
@@ -60,6 +60,8 @@ pub struct Manga {
     pub chapters: HasMany<Chapter>,
     #[has_many]
     pub library_entries: HasMany<LibraryEntry>,
+    #[has_one]
+    pub update_state: HasOne<Option<MangaUpdateState>>,
 }
 
 #[factory(Manga)]

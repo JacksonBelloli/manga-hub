@@ -98,7 +98,7 @@ services:
         build:
             context: .
             dockerfile: Dockerfile
-        command: ['./manga-hub', 'queue:work', '--queue=downloads,default', '--concurrency=2']
+        command: ['./manga-hub', 'queue:work', '--queue=downloads,updates,default', '--concurrency=2']
         restart: unless-stopped
         mem_limit: 192m
         depends_on:
@@ -118,16 +118,40 @@ services:
             - app_storage:/app/storage
         networks:
             - mangahub
+
+    scheduler:
+        profiles: ['production']
+        build:
+            context: .
+            dockerfile: Dockerfile
+        command: ['./manga-hub', 'schedule:work']
+        restart: unless-stopped
+        mem_limit: 96m
+        depends_on:
+            postgres:
+                condition: service_healthy
+        env_file:
+            - .env
+        environment:
+            APP_ENV: production
+            APP_DEBUG: 'false'
+            INERTIA_SSR: 'false'
+            DATABASE_URL: postgres://${POSTGRES_USER:-mangahub}:${POSTGRES_PASSWORD:-mangahub}@postgres:5432/${POSTGRES_DB:-mangahub}
+            SUWAYOMI_URL: http://suwayomi:4567
+        volumes:
+            - app_storage:/app/storage
+        networks:
+            - mangahub
     flaresolverr:
         image: ghcr.io/thephaseless/byparr:latest
         container_name: flaresolverr
         ports:
             - '127.0.0.1:8191:8191'
         tmpfs:
-        - /tmp:size=256M,mode=1777
+            - /tmp:size=256M,mode=1777
         environment:
             LOG_LEVEL: debug
-            LOG_HTML: "false"
+            LOG_HTML: 'false'
             TZ: America/Sao_Paulo
         networks:
             - mangahub

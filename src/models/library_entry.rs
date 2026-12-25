@@ -4,7 +4,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::models::{Manga, User};
+use crate::models::{Chapter, Manga, User};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
@@ -27,6 +27,12 @@ pub struct LibraryEntry {
     #[default]
     pub added_at: Timestamp,
     pub last_updated_at: Option<Timestamp>,
+    #[default]
+    pub tracking_enabled: bool,
+    pub tracking_baseline_chapter_id: Option<u64>,
+    pub tracking_baseline_chapter_number: Option<f64>,
+    pub tracking_baseline_source_order: Option<i64>,
+    pub tracking_initialized_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -34,6 +40,8 @@ pub struct LibraryEntry {
     pub user: BelongsTo<User>,
     #[belongs_to]
     pub manga: BelongsTo<Manga>,
+    #[belongs_to(foreign_key = "tracking_baseline_chapter_id")]
+    pub baseline_chapter: BelongsTo<Option<Chapter>>,
 }
 
 pub struct LibraryEntryPolicy;

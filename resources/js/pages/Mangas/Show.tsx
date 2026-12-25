@@ -11,12 +11,14 @@ import {
     type ChaptersPayload,
     type LibraryState,
     type MangaDetail,
+    type MangaTrackingInfo,
     type TrackingStatus,
 } from '../../types/manga';
 
 interface Props {
     manga: MangaDetail | null;
     libraryEntry: LibraryState | null;
+    tracking: MangaTrackingInfo | null;
     chapterDownloads: Record<string, ChapterDownloadState>;
     providerError: string | null;
     chapters?: ChaptersPayload;
@@ -50,10 +52,60 @@ function ChaptersSkeleton() {
     );
 }
 
-export default function MangaShow({ manga, libraryEntry, chapterDownloads, providerError, chapters }: Props) {
+export default function MangaShow({ manga, libraryEntry, tracking, chapterDownloads, providerError, chapters }: Props) {
     const [initialStatus, setInitialStatus] = useState<TrackingStatus>('plan_to_read');
     const [selectedChapters, setSelectedChapters] = useState<string[]>([]);
     const [submittingDownload, setSubmittingDownload] = useState(false);
+    const [selectedBaselineId, setSelectedBaselineId] = useState<string>(
+        tracking?.baselineChapterId ? String(tracking.baselineChapterId) : '',
+    );
+    const [trackingBusy, setTrackingBusy] = useState(false);
+
+    function handleToggleTracking() {
+        if (!tracking) return;
+        router.patch(
+            `/library/${tracking.entryId}/tracking`,
+            { tracking_enabled: !tracking.trackingEnabled },
+            {
+                preserveScroll: true,
+                onStart: () => setTrackingBusy(true),
+                onFinish: () => setTrackingBusy(false),
+            },
+        );
+    }
+
+    function handleBaselineChange(mode: 'all_current' | 'from_beginning' | 'chapter' | 'last_acquired') {
+        if (!tracking) return;
+        const effectiveId =
+            selectedBaselineId || (tracking.baselineChapterId ? String(tracking.baselineChapterId) : '');
+        if (mode === 'chapter' && !effectiveId) return;
+
+        const payload: { baseline_mode: string; baseline_chapter_id?: number } = {
+            baseline_mode: mode,
+        };
+        if (mode === 'chapter') {
+            payload.baseline_chapter_id = Number(effectiveId);
+        }
+
+        router.patch(`/library/${tracking.entryId}/tracking`, payload, {
+            preserveScroll: true,
+            onStart: () => setTrackingBusy(true),
+            onFinish: () => setTrackingBusy(false),
+        });
+    }
+
+    function handleRefreshMangaChapters() {
+        if (!tracking) return;
+        router.post(
+            `/releases/mangas/${tracking.mangaId}/refresh`,
+            {},
+            {
+                preserveScroll: true,
+                onStart: () => setTrackingBusy(true),
+                onFinish: () => setTrackingBusy(false),
+            },
+        );
+    }
 
     function handleStatusChange(nextStatus: TrackingStatus) {
         if (!libraryEntry) return;
@@ -271,6 +323,155 @@ export default function MangaShow({ manga, libraryEntry, chapterDownloads, provi
                     </div>
                 </section>
 
+                {libraryEntry && tracking && (
+                    <section
+                        aria-labelledby="tracking-heading"
+                        className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-4 sm:p-5"
+                    >
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                            <div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <h2 id="tracking-heading" className="text-base font-semibold text-white">
+                                        Acompanhamento &amp; Releases
+                                    </h2>
+                                    <span
+                                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                                            tracking.trackingEnabled
+                                                ? 'bg-emerald-500/15 text-emerald-300'
+                                                : 'bg-zinc-800 text-zinc-400'
+                                        }`}
+                                    >
+                                        {tracking.trackingEnabled ? 'Ativo' : 'Desativado'}
+                                    </span>
+                                    {tracking.pendingCount > 0 && (
+                                        <span className="rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-medium text-indigo-300">
+                                            {tracking.pendingCount} pendente
+                                            {tracking.pendingCount === 1 ? '' : 's'}
+                                        </span>
+                                    )}
+                                </div>
+
+                                <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-400">
+                                    <span>
+                                        Marco inicial:{' '}
+                                        <strong className="font-medium text-zinc-200">
+                                            {tracking.trackingInitialized
+                                                ? (tracking.baselineChapterName ?? 'Desde o início')
+                                                : 'Não configurado'}
+                                        </strong>
+                                    </span>
+                                    {tracking.lastAcquiredChapterName && (
+                                        <span>
+                                            Último adquirido:{' '}
+                                            <strong className="font-medium text-zinc-200">
+                                                {tracking.lastAcquiredChapterName}
+                                            </strong>
+                                        </span>
+                                    )}
+                                    {tracking.latestAvailableChapterName && (
+                                        <span>
+                                            Último disponível:{' '}
+                                            <strong className="font-medium text-zinc-200">
+                                                {tracking.latestAvailableChapterName}
+                                            </strong>
+                                        </span>
+                                    )}
+                                    <span>
+                                        Última verificação:{' '}
+                                        {tracking.lastCheckedAt
+                                            ? new Date(tracking.lastCheckedAt).toLocaleString('pt-BR')
+                                            : 'Ainda não verificada'}
+                                    </span>
+                                </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                    type="button"
+                                    disabled={trackingBusy}
+                                    onClick={handleRefreshMangaChapters}
+                                    className="cursor-pointer rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-zinc-700 disabled:opacity-50"
+                                >
+                                    Atualizar capítulos
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={trackingBusy}
+                                    onClick={handleToggleTracking}
+                                    className="cursor-pointer rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-50"
+                                >
+                                    {tracking.trackingEnabled ? 'Desativar' : 'Ativar'}
+                                </button>
+                            </div>
+                        </div>
+
+                        {tracking.lastError && (
+                            <p className="mt-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                                Última falha de atualização: {tracking.lastError}
+                            </p>
+                        )}
+
+                        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-zinc-800/80 pt-3">
+                            <select
+                                aria-label="Selecionar capítulo marco inicial"
+                                value={
+                                    selectedBaselineId ||
+                                    (tracking.baselineChapterId ? String(tracking.baselineChapterId) : '')
+                                }
+                                onChange={(e) => setSelectedBaselineId(e.target.value)}
+                                className="min-w-48 flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-indigo-500 focus:outline-none sm:max-w-xs"
+                            >
+                                <option value="">Selecione o marco inicial...</option>
+                                {tracking.localChapters.map((ch) => (
+                                    <option key={ch.id} value={String(ch.id)}>
+                                        {ch.name}
+                                    </option>
+                                ))}
+                            </select>
+                            <button
+                                type="button"
+                                disabled={
+                                    trackingBusy ||
+                                    !(
+                                        selectedBaselineId ||
+                                        (tracking.baselineChapterId ? String(tracking.baselineChapterId) : '')
+                                    )
+                                }
+                                onClick={() => handleBaselineChange('chapter')}
+                                className="cursor-pointer rounded-md bg-zinc-100 px-2.5 py-1.5 text-xs font-medium text-zinc-950 transition hover:bg-white disabled:opacity-40"
+                            >
+                                Aplicar marco
+                            </button>
+                            <button
+                                type="button"
+                                disabled={trackingBusy}
+                                onClick={() => handleBaselineChange('all_current')}
+                                className="cursor-pointer rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-200 transition hover:bg-zinc-800"
+                            >
+                                Considerar todos atuais
+                            </button>
+                            <button
+                                type="button"
+                                disabled={trackingBusy}
+                                onClick={() => handleBaselineChange('from_beginning')}
+                                className="cursor-pointer rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-200 transition hover:bg-zinc-800"
+                            >
+                                Desde o início
+                            </button>
+                            {tracking.suggestedBaselineChapterId && (
+                                <button
+                                    type="button"
+                                    disabled={trackingBusy}
+                                    onClick={() => handleBaselineChange('last_acquired')}
+                                    className="cursor-pointer rounded-md border border-indigo-500/40 bg-indigo-500/10 px-2.5 py-1.5 text-xs text-indigo-200 transition hover:bg-indigo-500/20"
+                                >
+                                    Usar último adquirido ({tracking.suggestedBaselineChapterName})
+                                </button>
+                            )}
+                        </div>
+                    </section>
+                )}
+
                 <section aria-labelledby="chapters-heading" className="flex flex-col gap-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         <h2 id="chapters-heading" className="text-base font-semibold text-white sm:text-lg">
@@ -364,6 +565,15 @@ export default function MangaShow({ manga, libraryEntry, chapterDownloads, provi
                                                     className="size-4 shrink-0 rounded border-zinc-700 bg-zinc-950 accent-indigo-500 disabled:opacity-30"
                                                 />
 
+                                                {isDownloaded && dlState?.downloadId && (
+                                                    <a
+                                                        href={`/downloads/${dlState.downloadId}/file`}
+                                                        className="rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white transition hover:bg-emerald-500"
+                                                    >
+                                                        Baixar CBZ
+                                                    </a>
+                                                )}
+
                                                 <Link
                                                     href={`/mangas/${manga.remoteId}/chapters/${chapter.remote_id}`}
                                                     className="group min-w-0 flex-1"
@@ -416,6 +626,15 @@ export default function MangaShow({ manga, libraryEntry, chapterDownloads, provi
                                                     >
                                                         Baixar
                                                     </button>
+                                                )}
+
+                                                {isDownloaded && dlState?.downloadId && (
+                                                    <a
+                                                        href={`/downloads/${dlState.downloadId}/file`}
+                                                        className="rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white transition hover:bg-emerald-500"
+                                                    >
+                                                        Baixar CBZ
+                                                    </a>
                                                 )}
 
                                                 <Link

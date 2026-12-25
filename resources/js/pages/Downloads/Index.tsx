@@ -256,6 +256,14 @@ export default function DownloadsIndex({ downloads, counts, filters, storageUsag
                                     </div>
 
                                     <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                                        {item.status === 'completed' && (
+                                            <a
+                                                href={`/downloads/${item.id}/file`}
+                                                className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white transition hover:bg-emerald-500"
+                                            >
+                                                Baixar CBZ
+                                            </a>
+                                        )}
                                         {(item.status === 'pending' || item.status === 'downloading') && (
                                             <button
                                                 type="button"

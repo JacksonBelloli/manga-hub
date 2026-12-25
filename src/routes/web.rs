@@ -1,10 +1,10 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
-use laravel::http::middleware::PreventRequestForgery;
+use laravel::http::middleware::{PreventRequestForgery, Throttle};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    auth, catalog, chapter_pages, covers, download_cancellations, download_retries, downloads,
-    library_entries, mangas, opds_credentials, reader, sources,
+    auth, catalog, chapter_pages, covers, download_cancellations, download_files, download_retries,
+    downloads, library_entries, mangas, opds_credentials, reader, releases, sources, tracking,
 };
 
 pub fn routes(route: &mut Router) {
@@ -19,7 +19,20 @@ pub fn routes(route: &mut Router) {
         route.get("/", library_entries::index);
         route.post("/library", library_entries::store);
         route.patch("/library/{library_entry}", library_entries::update);
+        route.patch("/library/{library_entry}/tracking", tracking::update);
         route.delete("/library/{library_entry}", library_entries::destroy);
+
+        route.get("/releases", releases::index);
+        route
+            .post("/releases/refresh", releases::refresh_all)
+            .middleware(Throttle::per_minute(5).bucket("releases-refresh"));
+        route
+            .post("/releases/mangas/{manga}/refresh", releases::refresh_manga)
+            .middleware(Throttle::per_minute(15).bucket("releases-refresh-one"));
+        route.post(
+            "/releases/chapters/{chapter}/restore",
+            releases::restore_chapter,
+        );
 
         route.get("/catalog", catalog::index);
         route.get("/mangas/{remote_id}", mangas::show);
@@ -39,6 +52,7 @@ pub fn routes(route: &mut Router) {
             "/downloads/{chapter_download}/retry",
             download_retries::store,
         );
+        route.get("/downloads/{chapter_download}/file", download_files::show);
         route.delete("/downloads/{chapter_download}", downloads::destroy);
 
         route.get("/sources", sources::index);

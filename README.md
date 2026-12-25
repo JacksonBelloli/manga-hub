@@ -25,8 +25,13 @@ Gerenciador pessoal de mangás self-hosted inspirado em **Kotatsu** e **Mihon**,
 - **Empacotamento CBZ em streaming (`CbzBuilder`):**
   - Escrita com buffer fixo de **64 KiB** em `CompressionMethod::Stored` (sem recompressão de imagens), nomes ordenados com zero-padding (`0001.jpg`, `0002.png`...), inclusão de `ComicInfo.xml` e validação de integridade/CRC pós-escrita antes do `rename` atômico para `{MANGAHUB_STORAGE_PATH}/{manga_id}/chapters/chapter-{chapter_id}.cbz`.
 - **Servidor OPDS 1.2 dinâmico (`/opds`) e credenciais dedicadas (`/settings/opds`):**
-  - Feeds Atom XML OPDS 1.2 compatíveis com **KOReader**: raiz (`/opds`), OpenSearch (`/opds/opensearch.xml` e `/opds/search?q=...`), biblioteca completa paginada (`/opds/library`), prontos para leitura (`/opds/recent`), capítulos dinâmicos paginados do mais recente ao mais antigo (`/opds/mangas/{manga}`), capas autenticadas (`/opds/covers/{manga}`) e aquisição **sob demanda** com deduplicação e streaming HTTP Range (`/opds/mangas/{manga}/chapters/{chapter}.cbz` e `/opds/chapters/{download}.cbz`, MIME `application/vnd.comicbook+zip`).
+  - Feeds Atom XML OPDS 1.2 compatíveis com **KOReader**: raiz (`/opds`), OpenSearch (`/opds/opensearch.xml` e `/opds/search?q=...`), biblioteca completa paginada (`/opds/library`), **Novos capítulos (`/opds/releases`, `/opds/releases/all` e `/opds/releases/mangas/{manga}`)**, prontos para leitura (`/opds/recent`), capítulos dinâmicos paginados do mais recente ao mais antigo (`/opds/mangas/{manga}`), capas autenticadas (`/opds/covers/{manga}`) e aquisição **sob demanda** com deduplicação e streaming HTTP Range (`/opds/mangas/{manga}/chapters/{chapter}.cbz` e `/opds/chapters/{download}.cbz`, MIME `application/vnd.comicbook+zip`).
   - Autenticação HTTP Basic Auth via **credenciais OPDS dedicadas** (independentes da senha principal da conta), com rate limiting de falhas e **HTTPS obrigatório em produção**.
+- **Módulo de Releases e Acompanhamento (`/releases`):**
+  - Acompanhamento automático padrão para todos os mangás da biblioteca (com ativação/desativação individual via `PATCH /library/{library_entry}/tracking`), sem exibir capítulos antigos antes da definição manual do **marco inicial** (`all_current`, `from_beginning`, capítulo específico ou último adquirido).
+  - Verificação periódica configurável a cada **60 minutos** (`MANGAHUB_RELEASES_ENABLED`, `MANGAHUB_RELEASES_CHECK_INTERVAL_MINUTES`, `MANGAHUB_RELEASES_UPDATE_CONCURRENCY`, `MANGAHUB_RELEASES_MAX_STAGGER_SECONDS`) na fila dedicada `updates`, com deduplicação por mangá compartilhado entre usuários, escalonamento (jitter), backoff exponencial em falhas e preservação dos capítulos conhecidos quando uma fonte está indisponível.
+  - Histórico individual de aquisições (`user_chapter_downloads`) registrado apenas na entrega concluída ao usuário autenticado (OPDS ou `/downloads/{chapter_download}/file`), independente do CBZ compartilhado e preservado mesmo após remoção do arquivo, com restauração manual via `POST /releases/chapters/{chapter}/restore`.
+  - Atualização manual sob demanda para toda a biblioteca (`POST /releases/refresh`) ou um mangá específico (`POST /releases/mangas/{manga}/refresh`) com rate limiting.
 
 ## Arquitetura
 
@@ -85,21 +90,25 @@ storage/
    cargo run -- migrate
    ```
 
-4. **Executar servidor web e worker de downloads:**
+4. **Executar servidor web, worker de filas e scheduler:**
 
    ```bash
    # Terminal 1: servidor Laravel Rust + Vite
    npm run dev
 
-   # Terminal 2: worker de downloads (fila PostgreSQL)
-   cargo run -- queue:work --queue=downloads,default --concurrency=2
+   # Terminal 2: worker de downloads e atualizações de releases (fila PostgreSQL)
+   cargo run -- queue:work --queue=downloads,updates,default --concurrency=2
+
+   # Terminal 3: scheduler (dispara verificação de releases e downloads:recover)
+   cargo run -- schedule:work
    ```
 
    Acesse `http://localhost:8000`. Crie sua conta em `/register` enquanto `MANGAHUB_ALLOW_REGISTRATION=true` e depois defina `MANGAHUB_ALLOW_REGISTRATION=false` no `.env` para travar novos cadastros mantendo `/login` e `/logout` ativos.
 
-   Para recuperação manual de downloads interrompidos:
+   Para verificar manualmente os releases elegíveis ou recuperar downloads interrompidos:
 
    ```bash
+   cargo run -- releases:check
    cargo run -- downloads:recover
    ```
 
@@ -144,7 +153,8 @@ O [docker-compose.yml](docker-compose.yml) usa orçamento conservador de memóri
 - `postgres`: 256 MB
 - `suwayomi`: 768 MB (`-Xmx512m -Xms128m`)
 - `app`: 256 MB (`INERTIA_SSR=false`)
-- `worker`: 192 MB (`queue:work --queue=downloads,default --concurrency=2`)
+- `worker`: 192 MB (`queue:work --queue=downloads,updates,default --concurrency=2`)
+- `scheduler`: 96 MB (`schedule:work`, ou use `schedule:run` via cron a cada minuto)
 
 Configure o `.env` de produção com `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL=https://seu-dominio.com`, `APP_KEY`, senhas fortes e `MANGAHUB_TRUSTED_PROXIES=127.0.0.1,::1,172.16.0.0/12` (para que o proxy reverso Caddy/Nginx encaminhe `X-Forwarded-Proto: https` e o IP real do cliente com segurança):
 

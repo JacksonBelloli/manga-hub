@@ -115,6 +115,9 @@ export interface LibraryItem {
     coverUrl: string | null;
     publicationStatus: PublicationStatus;
     trackingStatus: TrackingStatus;
+    trackingEnabled: boolean;
+    trackingConfigured: boolean;
+    pendingReleasesCount: number;
     addedAt: string;
     lastUpdatedAt: string | null;
 }
@@ -208,4 +211,83 @@ export interface DownloadCounts {
 export interface StorageUsage {
     usedBytes: number;
     maxBytes: number;
+}
+
+export interface ReleaseChapterOption {
+    id: number;
+    name: string;
+    chapterNumber: number | null;
+}
+
+export interface PendingReleaseChapter {
+    chapterId: number;
+    remoteId: string | null;
+    name: string;
+    chapterNumber: number | null;
+    scanlator: string | null;
+    pageCount: number | null;
+    releaseAt: string;
+    cbzReady: boolean;
+    downloadId: number | null;
+    downloadStatus: DownloadStatus | null;
+    fileSizeBytes: number | null;
+}
+
+export interface ReleaseMangaGroup {
+    entryId: number;
+    mangaId: number;
+    mangaRemoteId: string | null;
+    title: string;
+    coverUrl: string | null;
+    sourceName: string;
+    trackingStatus: TrackingStatus;
+    trackingEnabled: boolean;
+    trackingInitialized: boolean;
+    baselineChapterId: number | null;
+    baselineChapterName: string | null;
+    lastAcquiredChapterName: string | null;
+    lastAcquiredAt: string | null;
+    latestAvailableChapterName: string | null;
+    suggestedBaselineChapterId: number | null;
+    suggestedBaselineChapterName: string | null;
+    pendingCount: number;
+    lastCheckedAt: string | null;
+    lastSuccessfulCheckAt: string | null;
+    nextCheckAt: string | null;
+    consecutiveFailures: number;
+    lastError: string | null;
+    availableChapters: ReleaseChapterOption[];
+    pendingChapters: PendingReleaseChapter[];
+}
+
+export interface ReleasesSummary {
+    totalLibraryCount: number;
+    trackedCount: number;
+    disabledCount: number;
+    unconfiguredCount: number;
+    failedCount: number;
+    updatedMangaCount: number;
+    pendingChaptersCount: number;
+    lastCheckedAt: string | null;
+    checkIntervalMinutes: number;
+    releasesEnabled: boolean;
+}
+
+export interface MangaTrackingInfo {
+    entryId: number;
+    mangaId: number;
+    trackingEnabled: boolean;
+    trackingInitialized: boolean;
+    baselineChapterId: number | null;
+    baselineChapterName: string | null;
+    lastAcquiredChapterName: string | null;
+    lastAcquiredAt: string | null;
+    latestAvailableChapterName: string | null;
+    pendingCount: number;
+    lastCheckedAt: string | null;
+    lastSuccessfulCheckAt: string | null;
+    lastError: string | null;
+    suggestedBaselineChapterId: number | null;
+    suggestedBaselineChapterName: string | null;
+    localChapters: ReleaseChapterOption[];
 }

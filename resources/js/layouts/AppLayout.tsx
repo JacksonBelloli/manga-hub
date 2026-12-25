@@ -11,6 +11,11 @@ interface AppLayoutProps {
 const NAV_ITEMS = [
     { href: '/', label: 'Biblioteca', match: (url: string) => url === '/' || url.startsWith('/?') },
     {
+        href: '/releases',
+        label: 'Releases',
+        match: (url: string) => url.startsWith('/releases'),
+    },
+    {
         href: '/catalog',
         label: 'Explorar',
         match: (url: string) => url.startsWith('/catalog') || url.startsWith('/mangas'),

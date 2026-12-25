@@ -16,6 +16,10 @@ pub struct Chapter {
     pub source_order: i64,
     pub page_count: Option<i32>,
     pub uploaded_at: Option<Timestamp>,
+    #[default]
+    pub discovered_at: Timestamp,
+    #[default]
+    pub is_available: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

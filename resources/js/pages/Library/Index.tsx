@@ -166,27 +166,46 @@ export default function LibraryIndex({ items, counts, filters }: Props) {
                                     topLeftBadge={<TrackingStatusBadge status={item.trackingStatus} />}
                                     subtitle={updatedLabel ? `Atualizado em ${updatedLabel}` : undefined}
                                     footer={
-                                        <div className="flex items-center justify-between gap-1.5">
-                                            <label htmlFor={`status-${item.entryId}`} className="sr-only">
-                                                Estado de {item.title}
-                                            </label>
-                                            <select
-                                                id={`status-${item.entryId}`}
-                                                value={item.trackingStatus}
-                                                onChange={(event) =>
-                                                    handleStatusUpdate(
-                                                        item.entryId,
-                                                        event.target.value as TrackingStatus,
-                                                    )
-                                                }
-                                                className="w-full rounded border border-zinc-800 bg-zinc-950 px-1.5 py-1 text-[11px] text-zinc-200 focus:border-indigo-400 focus:outline-none"
-                                            >
-                                                {TRACKING_STATUS_OPTIONS.map((option) => (
-                                                    <option key={option.value} value={option.value}>
-                                                        {option.label}
-                                                    </option>
-                                                ))}
-                                            </select>
+                                        <div className="flex flex-col gap-1.5">
+                                            <div className="text-[11px]">
+                                                {!item.trackingEnabled ? (
+                                                    <span className="text-zinc-500">Acompanhamento pausado</span>
+                                                ) : !item.trackingConfigured ? (
+                                                    <span className="font-medium text-amber-400">
+                                                        Configurar acompanhamento
+                                                    </span>
+                                                ) : item.pendingReleasesCount > 0 ? (
+                                                    <span className="font-medium text-indigo-400">
+                                                        {item.pendingReleasesCount} novo
+                                                        {item.pendingReleasesCount === 1 ? '' : 's'} capítulo
+                                                        {item.pendingReleasesCount === 1 ? '' : 's'}
+                                                    </span>
+                                                ) : (
+                                                    <span className="text-zinc-400">Atualizado</span>
+                                                )}
+                                            </div>
+                                            <div className="flex items-center justify-between gap-1.5">
+                                                <label htmlFor={`status-${item.entryId}`} className="sr-only">
+                                                    Estado de {item.title}
+                                                </label>
+                                                <select
+                                                    id={`status-${item.entryId}`}
+                                                    value={item.trackingStatus}
+                                                    onChange={(event) =>
+                                                        handleStatusUpdate(
+                                                            item.entryId,
+                                                            event.target.value as TrackingStatus,
+                                                        )
+                                                    }
+                                                    className="w-full rounded border border-zinc-800 bg-zinc-950 px-1.5 py-1 text-[11px] text-zinc-200 focus:border-indigo-400 focus:outline-none"
+                                                >
+                                                    {TRACKING_STATUS_OPTIONS.map((option) => (
+                                                        <option key={option.value} value={option.value}>
+                                                            {option.label}
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                            </div>
                                         </div>
                                     }
                                 />

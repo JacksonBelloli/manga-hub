@@ -18,6 +18,7 @@ use crate::services::opds::{
     OpdsNavigationEntry, OpdsPagination, render_acquisition_feed, render_navigation_feed,
     render_opensearch_description,
 };
+use crate::services::releases::{PendingReleaseChapter, ReleasesQuery, stream_cbz_with_tracking};
 
 const ON_DEMAND_POLL_INTERVAL_MS: i64 = 400;
 
@@ -32,8 +33,22 @@ pub struct OpdsSearchQuery {
     pub page: Option<usize>,
 }
 
-pub async fn root(Authenticated(_user): Authenticated<User>) -> laravel::Result<Response> {
+pub async fn root(Authenticated(user): Authenticated<User>) -> laravel::Result<Response> {
     let now = current_rfc3339();
+    let pending_count = ReleasesQuery::pending_count(user.id).await?;
+    let releases_title = if pending_count > 0 {
+        format!("Novos capítulos ({pending_count})")
+    } else {
+        "Novos capítulos".to_owned()
+    };
+    let releases_content = if pending_count == 1 {
+        "1 lançamento pendente nos mangás acompanhados.".to_owned()
+    } else if pending_count > 1 {
+        format!("{pending_count} lançamentos pendentes nos mangás acompanhados.")
+    } else {
+        "Nenhum lançamento pendente no momento.".to_owned()
+    };
+
     let entries = vec![
         OpdsNavigationEntry {
             id: "urn:mangahub:opds:library".to_owned(),
@@ -44,6 +59,17 @@ pub async fn root(Authenticated(_user): Authenticated<User>) -> laravel::Result<
             author: None,
             categories: Vec::new(),
             href: "/opds/library".to_owned(),
+            target_kind: OpdsFeedKind::Navigation,
+            cover_href: None,
+        },
+        OpdsNavigationEntry {
+            id: "urn:mangahub:opds:releases".to_owned(),
+            title: releases_title,
+            updated: now.clone(),
+            content: releases_content,
+            author: None,
+            categories: Vec::new(),
+            href: "/opds/releases".to_owned(),
             target_kind: OpdsFeedKind::Navigation,
             cover_href: None,
         },
@@ -73,6 +99,240 @@ pub async fn root(Authenticated(_user): Authenticated<User>) -> laravel::Result<
 
     let xml = render_navigation_feed(&meta, &entries)?;
     Ok(xml_response(xml, OpdsFeedKind::Navigation))
+}
+
+pub async fn releases(
+    Authenticated(user): Authenticated<User>,
+    Query(query): Query<OpdsPageQuery>,
+) -> laravel::Result<Response> {
+    let overview = ReleasesQuery::user_overview(user.id).await?;
+    let per_page = opds_page_size();
+    let total_items = overview.groups.len();
+    let pagination = OpdsPagination {
+        page: query.page.unwrap_or(1).max(1),
+        per_page,
+        total_items,
+        base_path: "/opds/releases".to_owned(),
+        extra_query: None,
+    };
+    let current_page = pagination.clamped_page();
+    let start = (current_page - 1) * per_page;
+
+    let mut entries: Vec<OpdsNavigationEntry> = Vec::new();
+    let now = current_rfc3339();
+    let feed_updated = overview
+        .groups
+        .first()
+        .and_then(|g| g.latest_release_at)
+        .map(|ts| ts.to_string())
+        .unwrap_or_else(|| now.clone());
+
+    if current_page == 1 && overview.pending_chapters_count > 0 {
+        entries.push(OpdsNavigationEntry {
+            id: "urn:mangahub:opds:releases:all".to_owned(),
+            title: format!("Todos os lançamentos ({})", overview.pending_chapters_count),
+            updated: feed_updated.clone(),
+            content: "Lista corrida de todos os capítulos pendentes, do mais recente ao mais antigo."
+                .to_owned(),
+            author: None,
+            categories: Vec::new(),
+            href: "/opds/releases/all".to_owned(),
+            target_kind: OpdsFeedKind::Acquisition,
+            cover_href: None,
+        });
+    }
+
+    for group in overview.groups.into_iter().skip(start).take(per_page) {
+        let count = group.pending_chapters.len();
+        let newest_name = group
+            .pending_chapters
+            .last()
+            .map(|item| item.chapter.name.as_str())
+            .unwrap_or("Novo capítulo");
+        let content = if count == 1 {
+            format!("1 novo capítulo · Mais recente: {newest_name}")
+        } else {
+            format!("{count} novos capítulos · Mais recente: {newest_name}")
+        };
+
+        let mut categories = group.manga.genres.0.clone();
+        if categories.len() > 5 {
+            categories.truncate(5);
+        }
+
+        entries.push(OpdsNavigationEntry {
+            id: format!("urn:mangahub:opds:releases:manga:{}", group.manga.id),
+            title: format!("{} ({count} {})", group.manga.title, if count == 1 { "novo" } else { "novos" }),
+            updated: group
+                .latest_release_at
+                .map(|ts| ts.to_string())
+                .unwrap_or_else(|| now.clone()),
+            content,
+            author: group.manga.author.clone(),
+            categories,
+            href: format!("/opds/releases/mangas/{}", group.manga.id),
+            target_kind: OpdsFeedKind::Acquisition,
+            cover_href: group
+                .manga
+                .remote_id
+                .as_ref()
+                .map(|_| format!("/opds/covers/{}", group.manga.id)),
+        });
+    }
+
+    let self_href = pagination.page_href(current_page);
+    let title = if overview.pending_chapters_count > 0 {
+        format!("MangaHub — Novos capítulos ({})", overview.pending_chapters_count)
+    } else {
+        "MangaHub — Novos capítulos".to_owned()
+    };
+    let meta = OpdsFeedMeta {
+        id: "urn:mangahub:opds:releases",
+        title: &title,
+        updated: &feed_updated,
+        self_href: &self_href,
+        up_href: Some("/opds"),
+        include_search: true,
+        pagination: Some(&pagination),
+    };
+
+    let xml = render_navigation_feed(&meta, &entries)?;
+    Ok(xml_response(xml, OpdsFeedKind::Navigation))
+}
+
+pub async fn releases_all(
+    Authenticated(user): Authenticated<User>,
+    Query(query): Query<OpdsPageQuery>,
+) -> laravel::Result<Response> {
+    let overview = ReleasesQuery::user_overview(user.id).await?;
+    let per_page = opds_page_size();
+    let total_items = overview.all_pending_flat.len();
+    let pagination = OpdsPagination {
+        page: query.page.unwrap_or(1).max(1),
+        per_page,
+        total_items,
+        base_path: "/opds/releases/all".to_owned(),
+        extra_query: None,
+    };
+    let current_page = pagination.clamped_page();
+    let start = (current_page - 1) * per_page;
+
+    let slice = overview
+        .all_pending_flat
+        .iter()
+        .skip(start)
+        .take(per_page);
+
+    let mut entries = Vec::new();
+    let mut feed_updated: Option<String> = None;
+
+    for &(g_idx, c_idx) in slice {
+        let group = &overview.groups[g_idx];
+        let pending = &group.pending_chapters[c_idx];
+        if feed_updated.is_none() {
+            feed_updated = Some(pending.release_timestamp.to_string());
+        }
+        entries.push(build_pending_release_acquisition_entry(
+            &group.manga,
+            Some(group.source.lang.as_str()),
+            pending,
+            true,
+        ));
+    }
+
+    let feed_updated = feed_updated.unwrap_or_else(current_rfc3339);
+    let self_href = pagination.page_href(current_page);
+    let meta = OpdsFeedMeta {
+        id: "urn:mangahub:opds:releases:all",
+        title: "MangaHub — Todos os lançamentos",
+        updated: &feed_updated,
+        self_href: &self_href,
+        up_href: Some("/opds/releases"),
+        include_search: true,
+        pagination: Some(&pagination),
+    };
+
+    let xml = render_acquisition_feed(&meta, &entries)?;
+    Ok(xml_response(xml, OpdsFeedKind::Acquisition))
+}
+
+pub async fn releases_manga(
+    Authenticated(user): Authenticated<User>,
+    manga: Manga,
+    Query(query): Query<OpdsPageQuery>,
+) -> laravel::Result<Response> {
+    let in_library = LibraryEntry::query()
+        .filter(LibraryEntry::user_id.eq(user.id) & LibraryEntry::manga_id.eq(manga.id))
+        .exists()
+        .await?;
+
+    if !in_library {
+        laravel::abort!(404);
+    }
+
+    let overview = ReleasesQuery::user_overview(user.id).await?;
+    let group = overview
+        .groups
+        .into_iter()
+        .find(|item| item.manga.id == manga.id);
+
+    let (source_lang, pending_chapters) = match group {
+        Some(item) => (Some(item.source.lang), item.pending_chapters),
+        None => (None, Vec::new()),
+    };
+
+    let per_page = opds_page_size();
+    let total_items = pending_chapters.len();
+    let base_path = format!("/opds/releases/mangas/{}", manga.id);
+    let pagination = OpdsPagination {
+        page: query.page.unwrap_or(1).max(1),
+        per_page,
+        total_items,
+        base_path,
+        extra_query: None,
+    };
+    let current_page = pagination.clamped_page();
+    let start = (current_page - 1) * per_page;
+
+    let page_items: Vec<PendingReleaseChapter> = pending_chapters
+        .into_iter()
+        .skip(start)
+        .take(per_page)
+        .collect();
+
+    let feed_updated = page_items
+        .iter()
+        .map(|item| item.release_timestamp.to_string())
+        .max()
+        .unwrap_or_else(current_rfc3339);
+
+    let entries: Vec<OpdsAcquisitionEntry> = page_items
+        .iter()
+        .map(|pending| {
+            build_pending_release_acquisition_entry(
+                &manga,
+                source_lang.as_deref(),
+                pending,
+                false,
+            )
+        })
+        .collect();
+
+    let feed_id = format!("urn:mangahub:opds:releases:manga:{}", manga.id);
+    let title = format!("{} — Novos capítulos", manga.title);
+    let self_href = pagination.page_href(current_page);
+    let meta = OpdsFeedMeta {
+        id: &feed_id,
+        title: &title,
+        updated: &feed_updated,
+        self_href: &self_href,
+        up_href: Some("/opds/releases"),
+        include_search: true,
+        pagination: Some(&pagination),
+    };
+
+    let xml = render_acquisition_feed(&meta, &entries)?;
+    Ok(xml_response(xml, OpdsFeedKind::Acquisition))
 }
 
 pub async fn opensearch(Authenticated(_user): Authenticated<User>) -> laravel::Result<Response> {
@@ -302,13 +562,19 @@ pub async fn acquire_chapter(
         laravel::abort!(404);
     }
 
-    // HEAD probes inspect headers without triggering on-demand CBZ generation.
+    let range_header = request.header("range").map(str::to_owned);
+
+    // HEAD probes inspect headers without triggering on-demand CBZ generation or acquisition history.
     if request.method() == Method::HEAD {
         if let Some(existing) =
             ChapterDownload::first_where(ChapterDownload::chapter_id.eq(chapter.id)).await?
-            && let Some(file_resp) = serve_verified_cbz(&existing, &manga, &chapter).await
+            && let Some(full_path) = DownloadManager::validate_stored_cbz(&existing).await
         {
-            return Ok(file_resp);
+            let download_name = build_cbz_download_filename(&manga.title, &chapter.name, chapter.id);
+            return Ok(File::download(full_path)
+                .name(download_name)
+                .content_type(CBZ_MIME)
+                .into_response());
         }
 
         return Ok((
@@ -325,7 +591,15 @@ pub async fn acquire_chapter(
 
     let download = match outcome {
         EnsureDownloadOutcome::Ready(download) => {
-            if let Some(file_resp) = serve_verified_cbz(&download, &manga, &chapter).await {
+            if let Some(file_resp) = serve_verified_cbz_tracked(
+                &download,
+                &manga,
+                &chapter,
+                user.id,
+                range_header.clone(),
+            )
+            .await?
+            {
                 return Ok(file_resp);
             }
             return Ok(retry_later_response(
@@ -340,7 +614,15 @@ pub async fn acquire_chapter(
 
     // Fast-path check (e.g., sync queue in tests or already-finished job).
     if let Some(latest) = ChapterDownload::find(download.id).await? {
-        if let Some(file_resp) = serve_verified_cbz(&latest, &manga, &chapter).await {
+        if let Some(file_resp) = serve_verified_cbz_tracked(
+            &latest,
+            &manga,
+            &chapter,
+            user.id,
+            range_header.clone(),
+        )
+        .await?
+        {
             return Ok(file_resp);
         }
         if matches!(
@@ -374,7 +656,15 @@ pub async fn acquire_chapter(
 
             match latest.status {
                 DownloadStatus::Completed => {
-                    if let Some(file_resp) = serve_verified_cbz(&latest, &manga, &chapter).await {
+                    if let Some(file_resp) = serve_verified_cbz_tracked(
+                        &latest,
+                        &manga,
+                        &chapter,
+                        user.id,
+                        range_header.clone(),
+                    )
+                    .await?
+                    {
                         return Ok(file_resp);
                     }
                     return Ok(retry_later_response(
@@ -430,7 +720,8 @@ pub async fn cover(
 pub async fn chapter(
     Authenticated(user): Authenticated<User>,
     Params(filename): Params<String>,
-) -> laravel::Result<File> {
+    request: Request,
+) -> laravel::Result<Response> {
     let download_id: u64 = filename
         .strip_suffix(".cbz")
         .and_then(|id| id.parse().ok())
@@ -455,9 +746,22 @@ pub async fn chapter(
         download.chapter_id,
     );
 
-    Ok(File::download(full_path)
-        .name(download_name)
-        .content_type(CBZ_MIME))
+    if request.method() == Method::HEAD {
+        return Ok(File::download(full_path)
+            .name(download_name)
+            .content_type(CBZ_MIME)
+            .into_response());
+    }
+
+    let range_header = request.header("range").map(str::to_owned);
+    stream_cbz_with_tracking(
+        full_path,
+        download_name,
+        range_header,
+        user.id,
+        download.chapter_id,
+    )
+    .await
 }
 
 async fn render_library_feed(
@@ -586,20 +890,28 @@ async fn count_ready_cbz_by_manga(manga_ids: &[u64]) -> laravel::Result<HashMap<
     Ok(counts)
 }
 
-async fn serve_verified_cbz(
+async fn serve_verified_cbz_tracked(
     download: &ChapterDownload,
     manga: &Manga,
     chapter: &Chapter,
-) -> Option<Response> {
-    let full_path = DownloadManager::validate_stored_cbz(download).await?;
+    user_id: u64,
+    range_header: Option<String>,
+) -> laravel::Result<Option<Response>> {
+    let Some(full_path) = DownloadManager::validate_stored_cbz(download).await else {
+        return Ok(None);
+    };
     let download_name = build_cbz_download_filename(&manga.title, &chapter.name, chapter.id);
 
-    Some(
-        File::download(full_path)
-            .name(download_name)
-            .content_type(CBZ_MIME)
-            .into_response(),
+    let response = stream_cbz_with_tracking(
+        full_path,
+        download_name,
+        range_header,
+        user_id,
+        chapter.id,
     )
+    .await?;
+
+    Ok(Some(response))
 }
 
 fn retry_later_response(message: &'static str, include_retry_after: bool) -> Response {
@@ -907,7 +1219,66 @@ fn encode_query_value(raw: &str) -> String {
     encoded
 }
 
-fn build_cbz_download_filename(manga_title: &str, chapter_name: &str, chapter_id: u64) -> String {
+fn build_pending_release_acquisition_entry(
+    manga: &Manga,
+    source_lang: Option<&str>,
+    pending: &PendingReleaseChapter,
+    include_manga_title: bool,
+) -> OpdsAcquisitionEntry {
+    let chapter = &pending.chapter;
+    let title = if include_manga_title {
+        format!("{} — {}", manga.title, chapter.name)
+    } else {
+        chapter.name.clone()
+    };
+
+    let mut summary_parts = Vec::new();
+    if pending.cbz_ready {
+        summary_parts.push("CBZ pronto".to_owned());
+        if let Some(size) = pending.file_size_bytes.filter(|&bytes| bytes > 0) {
+            summary_parts.push(format_size_human(size as u64));
+        }
+    } else if matches!(
+        pending.download_status,
+        Some(DownloadStatus::Pending | DownloadStatus::Downloading)
+    ) {
+        summary_parts.push("Gerando CBZ na fila...".to_owned());
+    } else {
+        summary_parts.push("Novo lançamento · Sob demanda".to_owned());
+    }
+
+    if let Some(pages) = chapter.page_count.filter(|&count| count > 0) {
+        summary_parts.push(format!("{pages} páginas"));
+    }
+    if let Some(scanlator) = chapter
+        .scanlator
+        .as_deref()
+        .filter(|text| !text.trim().is_empty())
+    {
+        summary_parts.push(scanlator.trim().to_owned());
+    }
+
+    OpdsAcquisitionEntry {
+        id: stable_chapter_urn(manga, chapter),
+        title,
+        updated: pending.release_timestamp.to_string(),
+        summary: Some(summary_parts.join(" · ")),
+        author: manga.author.clone(),
+        language: source_lang.map(str::to_owned),
+        acquisition_href: format!("/opds/mangas/{}/chapters/{}.cbz", manga.id, chapter.id),
+        file_size_bytes: pending.file_size_bytes,
+        cover_href: manga
+            .remote_id
+            .as_ref()
+            .map(|_| format!("/opds/covers/{}", manga.id)),
+    }
+}
+
+pub(crate) fn build_cbz_download_filename(
+    manga_title: &str,
+    chapter_name: &str,
+    chapter_id: u64,
+) -> String {
     let manga_slug = manga_title.ascii().slug();
     let chapter_slug = chapter_name.ascii().slug();
     let base = match (manga_slug.is_empty(), chapter_slug.is_empty()) {

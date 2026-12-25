@@ -972,61 +972,8 @@ async fn remove_stored_artifact(relative_path: &str) -> laravel::Result<()> {
 }
 
 async fn sync_chapter_rows(manga: &Manga, remote_chapters: &[RemoteChapter]) -> laravel::Result<()> {
-    let existing_list = Chapter::query()
-        .filter(Chapter::manga_id.eq(manga.id))
-        .get()
+    crate::services::releases::discovery::sync_chapters_preserving_discovery(manga, remote_chapters)
         .await?;
-
-    let mut existing_by_external_id: HashMap<String, Chapter> = existing_list
-        .into_iter()
-        .map(|chapter| (chapter.external_id.clone(), chapter))
-        .collect();
-
-    for remote in remote_chapters {
-        let uploaded_at = remote
-            .uploaded_at_ms
-            .and_then(|ms| Timestamp::from_millisecond(ms).ok());
-
-        match existing_by_external_id.remove(&remote.external_id) {
-            Some(mut chapter) => {
-                let changed = chapter.remote_id.as_deref() != Some(remote.remote_id.as_str())
-                    || chapter.name != remote.name
-                    || chapter.chapter_number != remote.chapter_number
-                    || chapter.scanlator != remote.scanlator
-                    || chapter.source_order != remote.source_order
-                    || chapter.page_count != remote.page_count
-                    || chapter.uploaded_at != uploaded_at;
-
-                if changed {
-                    update!(chapter {
-                        remote_id: Some(remote.remote_id.clone()),
-                        name: &remote.name,
-                        chapter_number: remote.chapter_number,
-                        scanlator: remote.scanlator.clone(),
-                        source_order: remote.source_order,
-                        page_count: remote.page_count,
-                        uploaded_at,
-                    })
-                    .await?;
-                }
-            }
-            None => {
-                create!(Chapter {
-                    manga: manga,
-                    external_id: &remote.external_id,
-                    remote_id: Some(remote.remote_id.clone()),
-                    name: &remote.name,
-                    chapter_number: remote.chapter_number,
-                    scanlator: remote.scanlator.clone(),
-                    source_order: remote.source_order,
-                    page_count: remote.page_count,
-                    uploaded_at,
-                })
-                .await?;
-            }
-        }
-    }
-
     Ok(())
 }
 

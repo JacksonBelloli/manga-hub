@@ -42,6 +42,9 @@ struct LibraryItemView {
     cover_url: Option<String>,
     publication_status: MangaStatus,
     tracking_status: TrackingStatus,
+    tracking_enabled: bool,
+    tracking_configured: bool,
+    pending_releases_count: usize,
     added_at: String,
     last_updated_at: Option<String>,
 }
@@ -91,6 +94,22 @@ pub async fn index(
 
     let search_lower = filters.q.trim().to_lowercase();
 
+    let releases_overview = crate::services::releases::ReleasesQuery::user_overview(user.id).await?;
+    let tracking_by_manga: std::collections::HashMap<u64, (bool, bool, usize)> = releases_overview
+        .all_mangas
+        .into_iter()
+        .map(|item| {
+            (
+                item.manga.id,
+                (
+                    item.entry.tracking_enabled,
+                    item.entry.tracking_initialized_at.is_some(),
+                    item.pending_count,
+                ),
+            )
+        })
+        .collect();
+
     let items: Vec<LibraryItemView> = entries
         .into_iter()
         .filter(|entry| {
@@ -108,20 +127,34 @@ pub async fn index(
                     .to_lowercase()
                     .contains(&search_lower)
         })
-        .map(|entry| LibraryItemView {
-            entry_id: entry.id,
-            manga_id: entry.manga_id,
-            remote_id: entry.manga.remote_id.clone(),
-            title: entry.manga.title.clone(),
-            source_name: entry.manga.source.name.clone(),
-            cover_url: entry.manga.cover_url.clone(),
-            publication_status: entry.manga.status,
-            tracking_status: entry.tracking_status,
-            added_at: entry.added_at.to_string(),
-            last_updated_at: entry
-                .last_updated_at
-                .or(entry.manga.metadata_synced_at)
-                .map(|timestamp| timestamp.to_string()),
+        .map(|entry| {
+            let (tracking_enabled, tracking_configured, pending_releases_count) = tracking_by_manga
+                .get(&entry.manga_id)
+                .copied()
+                .unwrap_or((
+                    entry.tracking_enabled,
+                    entry.tracking_initialized_at.is_some(),
+                    0,
+                ));
+
+            LibraryItemView {
+                entry_id: entry.id,
+                manga_id: entry.manga_id,
+                remote_id: entry.manga.remote_id.clone(),
+                title: entry.manga.title.clone(),
+                source_name: entry.manga.source.name.clone(),
+                cover_url: entry.manga.cover_url.clone(),
+                publication_status: entry.manga.status,
+                tracking_status: entry.tracking_status,
+                tracking_enabled,
+                tracking_configured,
+                pending_releases_count,
+                added_at: entry.added_at.to_string(),
+                last_updated_at: entry
+                    .last_updated_at
+                    .or(entry.manga.metadata_synced_at)
+                    .map(|timestamp| timestamp.to_string()),
+            }
         })
         .collect();
 

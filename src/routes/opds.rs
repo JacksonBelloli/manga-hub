@@ -20,6 +20,9 @@ pub fn routes(route: &mut Router) {
             route.get("/library", opds::library);
             route.get("/search", opds::search);
             route.get("/recent", opds::recent);
+            route.get("/releases", opds::releases);
+            route.get("/releases/all", opds::releases_all);
+            route.get("/releases/mangas/{manga}", opds::releases_manga);
             route.get("/mangas/{manga}", opds::manga);
             route.get("/mangas/{manga}/chapters/{filename}", opds::acquire_chapter);
             route.get("/covers/{manga}", opds::cover);
